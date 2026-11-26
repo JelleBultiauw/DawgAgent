@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const store = require('./store');
+const providers = require('./providers');
 const { streamChat, quickChat } = require('./llm');
 const { buildTools, toApiTools, needsApproval } = require('./tools');
 const { buildSystemPrompt } = require('./prompt');
@@ -392,8 +393,7 @@ class Agent {
 
   async loop(session, controller, turn) {
     const { signal } = controller;
-    const apiKey = store.getApiKey();
-    if (!apiKey) throw new Error('Nog geen API-sleutel ingesteld. Voeg je DeepSeek-sleutel toe in Instellingen.');
+    if (!store.getApiKey()) throw new Error(`Nog geen API-sleutel ingesteld. Voeg je ${providers.label(store.getConfig())}-sleutel toe in Instellingen → Model & API.`);
     turn.snapshotted = false;
     const isBlox = session.kind === 'blox';
     let B = null;
@@ -436,6 +436,9 @@ class Agent {
       }
       const out = {};
       let failed = null;
+      // Per stap opnieuw: wisselt de gebruiker tijdens een beurt van model of aanbieder,
+      // dan hoort daar meteen de juiste sleutel bij.
+      const apiKey = store.getApiKey();
 
       this.emit(session.id, { type: 'assistant_start' });
       try {
@@ -461,7 +464,7 @@ class Agent {
         const u = (session.usage ||= { input: 0, output: 0, cached: 0, lastPrompt: 0 });
         u.input += out.usage.prompt_tokens || 0;
         u.output += out.usage.completion_tokens || 0;
-        u.cached += out.usage.prompt_cache_hit_tokens || 0;
+        u.cached += out.usage.prompt_cache_hit_tokens || out.usage.prompt_tokens_details?.cached_tokens || 0;
         u.lastPrompt = out.usage.prompt_tokens || 0;
         this.emit(session.id, { type: 'usage', usage: u });
       }

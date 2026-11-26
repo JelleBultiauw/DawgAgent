@@ -17,8 +17,10 @@ const PATHS = {
 for (const dir of Object.values(PATHS)) fs.mkdirSync(dir, { recursive: true });
 
 const DEFAULTS = {
+  provider: 'deepseek', // deepseek | abliteration | custom — zie src/providers.js
   baseUrl: 'https://api.deepseek.com',
   model: 'deepseek-flash',
+  providerModels: {}, // wat /v1/models per aanbieder teruggaf: { abliteration: ['…'] }
   thinking: 'high', // off | low | high | max
   vision: true,
   approval: 'edits', // ask | edits | auto
@@ -65,14 +67,48 @@ function writeJson(file, data, mode) {
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const KEY_FILE = path.join(DATA_DIR, 'credentials.json');
 
+const providers = require('./providers');
+
 function getConfig() {
   return { ...DEFAULTS, ...readJson(CONFIG_FILE, {}) };
 }
 
 function setConfig(patch) {
-  const next = { ...getConfig(), ...patch };
+  const prev = getConfig();
+  const next = { ...prev, ...patch };
+  // Van aanbieder wisselen: het adres en (zo nodig) het model gaan mee, tenzij de
+  // aanroeper ze zelf meegeeft. Zo blijft baseUrl altijd bij de gekozen aanbieder passen.
+  if (patch.provider && patch.provider !== prev.provider && providers.isProvider(patch.provider)) {
+    const provider = providers.get(patch.provider);
+    if (!('baseUrl' in patch) && patch.provider !== 'custom') next.baseUrl = provider.baseUrl;
+    // Naar "Eigen API" zonder eigen adres: een adres van een bekende aanbieder zou
+    // anders blijven staan en de keuze meteen weer overschrijven.
+    if (!('baseUrl' in patch) && patch.provider === 'custom' && providers.detect({ baseUrl: next.baseUrl }) !== 'custom') {
+      next.baseUrl = provider.baseUrl;
+    }
+    const known = providers.modelsFor(patch.provider, next.providerModels).some((m) => m.id === next.model);
+    if (!('model' in patch) && !known && provider.defaultModel) {
+      next.model = provider.defaultModel;
+      const info = providers.modelInfo(patch.provider, provider.defaultModel, next.providerModels);
+      if (info && !('vision' in patch)) next.vision = info.vision !== false;
+    }
+  }
   writeJson(CONFIG_FILE, next);
   return next;
+}
+
+// De actieve aanbieder volgens de instellingen (het adres is leidend).
+function activeProvider(cfg = getConfig()) {
+  return providers.detect(cfg);
+}
+
+// Wat de interface mag weten: instellingen + welke sleutels er zijn (nooit de sleutels zelf).
+function configSnapshot() {
+  const cfg = getConfig();
+  const provider = activeProvider(cfg);
+  const keys = {};
+  for (const p of providers.list()) keys[p.id] = Boolean(getApiKey(p.id));
+  return { ...cfg, provider, hasKey: Boolean(getApiKey(provider)), keys };
 }
 
 // Haalt onzichtbare tekens, spaties, aanhalingstekens en een eventueel "Bearer " weg uit een geplakte sleutel.
@@ -83,13 +119,51 @@ function cleanApiKey(apiKey) {
     .replace(/^["'`]+|["'`]+$/g, '');
 }
 
-function getApiKey() {
-  return cleanApiKey(readJson(KEY_FILE, {}).apiKey || process.env.DEEPSEEK_API_KEY || '');
+// Elke aanbieder heeft zijn eigen sleutel. Oude installaties hebben één "apiKey"-veld
+// (DeepSeek); dat blijft gewoon werken en wordt bij een nieuwe DeepSeek-sleutel bijgewerkt.
+function readKeys() {
+  const creds = readJson(KEY_FILE, {});
+  return { legacy: creds.apiKey || '', keys: { ...(creds.keys || {}) } };
 }
 
-function setApiKey(apiKey) {
-  writeJson(KEY_FILE, { apiKey: cleanApiKey(apiKey) }, 0o600);
+function getApiKey(providerId) {
+  const id = providerId || activeProvider();
+  const { legacy, keys } = readKeys();
+  let key = keys[id];
+  if (!key && id === 'deepseek') key = legacy;
+  if (!key) key = process.env[providers.get(id).env] || '';
+  if (!key && id === 'deepseek') key = process.env.DEEPSEEK_API_KEY || '';
+  return cleanApiKey(key);
+}
+
+function setApiKey(apiKey, providerId) {
+  const id = providerId || activeProvider();
+  const clean = cleanApiKey(apiKey);
+  const stored = readKeys();
+  const keys = { ...stored.keys };
+  if (clean) keys[id] = clean;
+  else delete keys[id];
+  const next = { keys };
+  // Het oude veld blijft de DeepSeek-sleutel, zodat niets dat het nog leest omvalt.
+  next.apiKey = id === 'deepseek' ? clean : stored.legacy;
+  writeJson(KEY_FILE, next, 0o600);
   fs.chmodSync(KEY_FILE, 0o600);
+}
+
+function clearApiKey(providerId) {
+  setApiKey('', providerId || activeProvider());
+}
+
+function hasApiKey(providerId) {
+  return Boolean(getApiKey(providerId));
+}
+
+// Onthoud wat /v1/models teruggaf, zodat de modelkeuze ook nieuwe modellen toont.
+function rememberModels(providerId, modelIds) {
+  if (!Array.isArray(modelIds) || !modelIds.length) return getConfig();
+  const known = getConfig().providerModels || {};
+  const merged = [...new Set([...(known[providerId] || []), ...modelIds.filter((m) => typeof m === 'string')])].slice(0, 200);
+  return setConfig({ providerModels: { ...known, [providerId]: merged } });
 }
 
 // ---------- chats ----------
@@ -250,8 +324,13 @@ module.exports = {
   writeJson,
   getConfig,
   setConfig,
+  configSnapshot,
+  activeProvider,
   getApiKey,
   setApiKey,
+  clearApiKey,
+  hasApiKey,
+  rememberModels,
   cleanApiKey,
   newSession,
   loadSession,

@@ -449,8 +449,9 @@ export function createBlox(ctx) {
     const u = state.session?.usage || { input: 0, output: 0, cached: 0, lastPrompt: 0 };
     const pct = u.input ? Math.round((u.cached / u.input) * 100) : 0;
     const cell = (label, value) => h('div', { class: 'stat' }, h('small', {}, label), h('b', {}, value));
+    const usageUrl = { deepseek: 'https://platform.deepseek.com/usage', abliteration: 'https://abliteration.ai/console' }[state.cfg?.provider];
     modal('Tokenverbruik (deze chat)', null, h('div', { class: 'stats' }, cell('Invoer', u.input.toLocaleString(dateLocale)), cell('Waarvan cache', `${u.cached.toLocaleString(dateLocale)} (${pct}%)`), cell('Uitvoer', u.output.toLocaleString(dateLocale)), cell('Laatste prompt', u.lastPrompt.toLocaleString(dateLocale))), [
-      btn('Saldo op DeepSeek', 'ghost', () => call('app:openExternal', 'https://platform.deepseek.com/usage'), 'external'),
+      usageUrl ? btn('Saldo & gebruik', 'ghost', () => call('app:openExternal', usageUrl), 'external') : null,
     ]);
   }
 
@@ -535,7 +536,7 @@ export function createBlox(ctx) {
     { cmd: '/log', desc: 'recente acties in Studio', run: () => logModal() },
     { cmd: '/tokens', desc: 'tokenverbruik van deze chat', run: () => tokensModal() },
     { cmd: '/config', desc: 'BloxCode-instellingen', run: () => configModal() },
-    { cmd: '/key', desc: 'DeepSeek API-sleutel', run: () => ctx.showView('settings') },
+    { cmd: '/key', desc: 'API-sleutels (model & aanbieder)', run: () => ctx.showView('settings') },
     { cmd: '/doctor', desc: 'diagnose van je installatie', run: () => doctorModal() },
   ];
   const ALIASES = { '/mode': '/modus', '/new': '/nieuw', '/clear': '/nieuw', '/sessions': '/sessies', '/resume': '/hervat', '/memory': '/geheugen', '/remember': '/onthoud', '/forget': '/vergeet', '/usage': '/tokens', '/kosten': '/tokens', '/think': '/denken', '/photo': '/foto', '/image': '/foto', '/alles': '/yolo', '/fullauto': '/yolo', '/always': '/yolo' };

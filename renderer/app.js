@@ -348,12 +348,26 @@ const STUDY_MODES = {
     desc: 'Examenmodus: alleen toetsen, geen hints, daarna een streng rapport.',
   },
 };
-const MODELS = [
-  { id: 'deepseek-flash', label: 'DeepSeek Flash', desc: 'V4.1 · snel, goedkoop, ziet afbeeldingen', vision: true },
-  { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', desc: 'Groot model · geen afbeeldingen', vision: false },
-];
+// De aanbieders en hun modellen komen uit het hoofdproces (src/providers.js), zodat
+// de modelkeuze en Instellingen altijd dezelfde lijst tonen.
+let MODEL_PROVIDERS = [];
 const THINKING = { off: 'Niet denken', low: 'Denken: laag', high: 'Denken: hoog', max: 'Denken: max' };
-const modelLabel = (id) => MODELS.find((m) => m.id === id)?.label.replace('DeepSeek ', '') || id;
+
+async function loadProviders() {
+  try {
+    MODEL_PROVIDERS = await call('providers:list');
+  } catch {
+    MODEL_PROVIDERS = [];
+  }
+  return MODEL_PROVIDERS;
+}
+
+const providerOf = (id) => MODEL_PROVIDERS.find((p) => p.id === id) || null;
+const activeProvider = () => providerOf(state.cfg?.provider) || MODEL_PROVIDERS[0] || null;
+const switchableProviders = () => MODEL_PROVIDERS.filter((p) => p.id !== 'custom');
+const allModels = () =>
+  switchableProviders().flatMap((p) => p.models.map((m) => ({ ...m, provider: p.id, providerLabel: p.label, hasKey: p.hasKey })));
+const modelLabel = (id) => allModels().find((m) => m.id === id)?.label || id;
 
 // ---------- menu & modal ----------
 function closeMenu() {
@@ -1859,9 +1873,15 @@ function renderComposer() {
   }
   const thinkLabel = t(THINKING[cfg.thinking] || '');
   const think = cfg.thinking === 'off' ? '' : ` · ${thinkLabel.replace(/^(Denken|Thinking):\s*/, '')}`;
+  const provider = activeProvider();
   $('#chip-model').textContent = '';
   $('#chip-model').append(h('span', { class: 'label' }, `${modelLabel(cfg.model)}${think}`), icon('down', 13));
-  $('#composer-hint').textContent = s?.running ? `DawgAgent werkt… druk op Esc om te stoppen` : cfg.hasKey ? '' : 'Voeg eerst je DeepSeek API-sleutel toe in Instellingen';
+  $('#chip-model').title = `${provider?.label || 'API'} · ${cfg.model} · ${cfg.baseUrl}${cfg.hasKey ? '' : ' — nog geen sleutel'}`;
+  $('#composer-hint').textContent = s?.running
+    ? `DawgAgent werkt… druk op Esc om te stoppen`
+    : cfg.hasKey
+      ? ''
+      : `Voeg eerst je ${provider?.label || 'API'}-sleutel toe in Instellingen → Model & API`;
   renderSendState();
 }
 
@@ -2049,14 +2069,40 @@ function studyExplain() {
 
 function modelMenu(anchor) {
   const cfg = state.cfg;
-  const items = [{ header: true, label: 'Model' }];
-  for (const m of MODELS) {
-    items.push({ label: m.label, desc: m.desc, checked: cfg.model === m.id, action: () => saveCfg({ model: m.id, vision: m.vision }) });
+  const items = [];
+  for (const p of switchableProviders()) {
+    items.push({ header: true, label: p.label });
+    if (!p.models.length) {
+      items.push({ label: 'Geen modellen gevonden', desc: p.hasKey ? 'Controleer de sleutel in Instellingen' : 'Voeg eerst een API-sleutel toe', action: () => showView('settings') });
+    }
+    for (const m of p.models) {
+      items.push({
+        label: m.label,
+        desc: p.hasKey ? m.desc : `${m.desc} · sleutel nodig`,
+        checked: cfg.model === m.id,
+        action: () => switchModel(p, m),
+      });
+    }
   }
-  if (!MODELS.some((m) => m.id === cfg.model)) items.push({ label: cfg.model, desc: 'Eigen model (Instellingen)', checked: true, action: () => {} });
+  if (!allModels().some((m) => m.id === cfg.model)) items.push({ label: cfg.model, desc: 'Eigen model (Instellingen)', checked: true, action: () => {} });
   items.push('-', { header: true, label: 'Nadenken' });
   for (const [id, label] of Object.entries(THINKING)) items.push({ label, checked: cfg.thinking === id, action: () => saveCfg({ thinking: id }) });
+  items.push('-', { label: 'API-sleutels beheren', icon: 'settings', action: () => showView('settings') });
   openMenu(anchor, items, { align: 'right' });
+}
+
+// Van model wisselen: aanbieder, adres, model en of het model afbeeldingen ziet gaan
+// in één keer mee. Zonder sleutel blijft de keuze staan, met een wenk naar Instellingen.
+async function switchModel(provider, model) {
+  state.cfg = await call('config:set', { provider: provider.id, baseUrl: provider.baseUrl, model: model.id, vision: model.vision !== false });
+  await loadProviders();
+  renderComposer();
+  if (!provider.hasKey) {
+    toast(`Plak je ${provider.label}-sleutel in Instellingen om ${model.label} te gebruiken`);
+    showView('settings');
+  } else {
+    toast(`Model: ${model.label}`);
+  }
 }
 
 async function pickWorkspace() {
@@ -2162,17 +2208,51 @@ function permissionModal(perms) {
 
 // ---------- onboarding ----------
 function showOnboarding() {
+  let providerId = state.cfg.provider || 'deepseek';
   const key = h('input', { class: 'input mono', type: 'password', placeholder: 'sk-…' });
   const status = h('div', { class: 'hint' });
+  const providerSeg = h('div', { class: 'segmented' });
+  const providerHint = h('div', { class: 'row-hint' });
+  const linkSlot = h('span');
+  const drawProvider = () => {
+    const p = providerOf(providerId) || MODEL_PROVIDERS[0];
+    key.placeholder = p?.keyHint || 'sk-…';
+    providerSeg.textContent = '';
+    for (const x of switchableProviders()) {
+      providerSeg.append(
+        h(
+          'button',
+          {
+            class: providerId === x.id ? 'on' : '',
+            onclick: () => {
+              providerId = x.id;
+              key.value = '';
+              status.textContent = '';
+              drawProvider();
+              key.focus();
+            },
+          },
+          x.label,
+        ),
+      );
+    }
+    const models = (p?.models || []).map((m) => m.label);
+    providerHint.textContent = models.length ? `Modellen: ${models.join(', ')}.` : 'Vul eerst het API-adres en model in bij Instellingen.';
+    linkSlot.textContent = '';
+    if (p?.keyUrl) linkSlot.append(btn('Sleutel aanmaken', 'ghost', () => call('app:openExternal', p.keyUrl), 'external'));
+  };
+  drawProvider();
   const save = async () => {
     if (!key.value.trim()) return;
     status.textContent = 'Controleren…';
     try {
-      await call('apikey:set', key.value.trim());
-      state.cfg = await call('config:get');
+      await call('apikey:set', key.value.trim(), providerId);
+      // Wie zijn eerste sleutel invult, wil meteen met die aanbieder werken.
+      state.cfg = await call('config:set', { provider: providerId });
+      await loadProviders();
       closeModal();
       renderComposer();
-      toast('Verbonden met DeepSeek ✓');
+      toast(`Verbonden met ${providerOf(providerId)?.label || providerId} ✓`);
       input().focus();
     } catch (e) {
       status.textContent = e.message;
@@ -2186,12 +2266,13 @@ function showOnboarding() {
       {},
       h('div', { class: 'logo photo', style: 'margin-bottom:14px' }, appLogo()),
       h('h2', {}, `Welkom bij DawgAgent`),
-      h('p', { class: 'lead' }, 'Je eigen agent op DeepSeek. Plak je API-sleutel om te beginnen — hij blijft alleen op deze Mac.'),
-      h('div', { class: 'field' }, h('label', {}, 'DeepSeek API-sleutel'), key, status),
+      h('p', { class: 'lead' }, 'Je eigen agent. Plak een API-sleutel om te beginnen — die blijft alleen op deze Mac.'),
+      h('div', { class: 'field' }, h('label', {}, 'Aanbieder'), providerSeg, providerHint),
+      h('div', { class: 'field' }, h('label', {}, 'API-sleutel'), key, status),
       h(
         'div',
         { class: 'modal-actions' },
-        btn('Sleutel aanmaken', 'ghost', () => call('app:openExternal', 'https://platform.deepseek.com/api_keys'), 'external'),
+        linkSlot,
         btn('Beginnen', 'primary', save),
       ),
     ),
@@ -2948,31 +3029,14 @@ async function renderSettings() {
     );
   }
 
-  // Model & API
-  const keyInput = h('input', { class: 'input mono', type: 'password', placeholder: cfg.hasKey ? '•••••••• (opgeslagen)' : 'sk-…', style: 'width:230px' });
-  const keyStatus = h('div', { class: 'row-hint' }, cfg.hasKey ? 'Sleutel is opgeslagen.' : 'Nog geen sleutel.');
-  const saveKey = async () => {
-    if (!keyInput.value.trim()) return;
-    keyStatus.textContent = 'Controleren…';
-    keyStatus.style.color = '';
-    try {
-      const res = await call('apikey:set', keyInput.value.trim());
-      keyInput.value = '';
-      state.cfg = await call('config:get');
-      keyStatus.textContent = `Verbonden ✓ ${res.models?.length ? `— modellen: ${res.models.join(', ')}` : ''}`;
-      keyStatus.style.color = 'var(--ok)';
-      renderComposer();
-    } catch (e) {
-      keyStatus.textContent = e.message;
-      keyStatus.style.color = 'var(--danger)';
-    }
-  };
-  keyInput.addEventListener('keydown', (e) => e.key === 'Enter' && saveKey());
+  // Model & API — elke aanbieder heeft zijn eigen sleutel; de gekozen aanbieder bepaalt
+  // welk model de chats gebruiken. De lijst komt uit src/providers.js (hoofdproces).
+  await loadProviders();
+  let settingsProvider = state.cfg.provider || 'deepseek';
+  const apiSection = h('div', { class: 'section' }, h('h2', {}, 'Model & API'));
+  const apiCards = h('div', { class: 'cards' });
+  apiSection.append(apiCards);
 
-  const baseUrl = h('input', { class: 'input mono', value: cfg.baseUrl, style: 'width:260px' });
-  baseUrl.addEventListener('change', () => saveCfg({ baseUrl: baseUrl.value.trim() || 'https://api.deepseek.com' }));
-  const model = h('input', { class: 'input mono', value: cfg.model, style: 'width:200px' });
-  model.addEventListener('change', () => saveCfg({ model: model.value.trim() || 'deepseek-flash' }));
   const thinking = h('div', { class: 'segmented' });
   const drawThinking = () => {
     thinking.textContent = '';
@@ -2998,33 +3062,149 @@ async function renderSettings() {
   const compactAt = h('input', { class: 'input', type: 'number', min: 0, max: 1000000, step: 10000, value: cfg.compactAtTokens ?? 80000, style: 'width:110px' });
   compactAt.addEventListener('change', () => saveCfg({ compactAtTokens: Math.max(0, Number(compactAt.value) || 0) }));
 
-  inner.append(
-    h(
-      'div',
-      { class: 'section' },
-      h('h2', {}, 'Model & API'),
+  const drawApi = (notice = '') => {
+    const p = providerOf(settingsProvider) || MODEL_PROVIDERS[0];
+    if (!p) return;
+    const cur = state.cfg;
+    apiCards.textContent = '';
+
+    // Aanbieder kiezen. Wisselen zet meteen het bijbehorende adres en standaardmodel.
+    const providerSeg = h('div', { class: 'segmented' });
+    for (const x of MODEL_PROVIDERS) {
+      providerSeg.append(
+        h(
+          'button',
+          {
+            class: cur.provider === x.id ? 'on' : '',
+            onclick: async () => {
+              settingsProvider = x.id;
+              await saveCfg({ provider: x.id });
+              await loadProviders();
+              drawApi();
+            },
+          },
+          x.label,
+        ),
+      );
+    }
+
+    const keyInput = h('input', { class: 'input mono', type: 'password', placeholder: p.hasKey ? '•••••••• (opgeslagen)' : p.keyHint, style: 'width:210px' });
+    const keyStatus = h('div', { class: 'row-hint' }, notice || (p.hasKey ? 'Sleutel is opgeslagen.' : 'Nog geen sleutel.'));
+    if (notice) keyStatus.style.color = 'var(--ok)';
+    const setStatus = (text, ok) => {
+      keyStatus.textContent = text;
+      keyStatus.style.color = ok === true ? 'var(--ok)' : ok === false ? 'var(--danger)' : '';
+    };
+    const saveKey = async () => {
+      if (!keyInput.value.trim()) return;
+      setStatus('Controleren…');
+      try {
+        const res = await call('apikey:set', keyInput.value.trim(), p.id);
+        state.cfg = await call('config:get');
+        // Had je nog geen werkende sleutel, dan ga je meteen naar deze aanbieder.
+        if (!state.cfg.hasKey) state.cfg = await call('config:set', { provider: p.id });
+        await loadProviders();
+        renderComposer();
+        drawApi(`Verbonden ✓${res.models?.length ? ` — modellen: ${res.models.join(', ')}` : ''}`);
+        toast(`Verbonden met ${p.label} ✓`);
+      } catch (e) {
+        setStatus(e.message, false);
+      }
+    };
+    keyInput.addEventListener('keydown', (e) => e.key === 'Enter' && saveKey());
+
+    const testKey = async () => {
+      setStatus('Controleren…');
+      try {
+        const res = await call('apikey:test', p.id);
+        await loadProviders();
+        drawApi(`Verbinding ok ✓${res.models?.length ? ` — modellen: ${res.models.join(', ')}` : ''}`);
+      } catch (e) {
+        setStatus(e.message, false);
+      }
+    };
+    const removeKey = async () => {
+      const ok = await confirmDialog(
+        `Sleutel van ${p.label} verwijderen?`,
+        'Chats met een model van deze aanbieder werken daarna niet meer tot je een nieuwe sleutel invult.',
+        'Verwijderen',
+        true,
+      );
+      if (!ok) return;
+      state.cfg = await call('apikey:clear', p.id);
+      await loadProviders();
+      drawApi();
+      renderComposer();
+    };
+
+    // Model: kiezen uit de lijst of zelf een id typen (voor een eigen API).
+    const listId = `model-list-${p.id}`;
+    const modelList = h('datalist', { id: listId });
+    for (const m of p.models) modelList.append(h('option', { value: m.id }, m.label));
+    const model = h('input', { class: 'input mono', value: cur.model, list: listId, placeholder: p.defaultModel || 'model-id', style: 'width:240px' });
+    model.addEventListener('change', async () => {
+      const id = model.value.trim();
+      if (!id) return;
+      const info = p.models.find((m) => m.id === id);
+      await saveCfg({ provider: p.id, baseUrl: p.baseUrl, model: id, ...(info ? { vision: info.vision !== false } : {}) });
+      drawApi();
+    });
+
+    const baseUrl = h('input', { class: 'input mono', value: cur.baseUrl, style: 'width:260px' });
+    baseUrl.addEventListener('change', async () => {
+      await saveCfg({ provider: 'custom', baseUrl: baseUrl.value.trim() || 'https://api.openai.com/v1' });
+      await loadProviders();
+      drawApi();
+    });
+
+    apiCards.append(
+      settingRow('Aanbieder', 'Elke aanbieder heeft zijn eigen sleutel; je kunt altijd wisselen.', providerSeg),
       h(
         'div',
-        { class: 'cards' },
+        { class: 'row' },
         h(
           'div',
-          { class: 'row' },
-          h('div', { class: 'row-text' }, h('div', { class: 'row-label' }, 'DeepSeek API-sleutel'), keyStatus),
-          h('div', { class: 'row-control' }, keyInput, btn('Opslaan', 'primary', saveKey)),
+          { class: 'row-text' },
+          h('div', { class: 'row-label' }, `${p.label}-sleutel`),
+          keyStatus,
+          p.keyUrl && !p.hasKey ? h('div', { class: 'row-hint' }, `Maak er een bij ${p.keyUrl.replace(/^https?:\/\//, '').replace(/\/.*$/, '')}.`) : null,
         ),
-        settingRow('Model', 'deepseek-flash (ziet afbeeldingen) of deepseek-v4-pro', model),
-        settingRow('Nadenken', 'Meer denken = slimmer maar trager', thinking),
-        settingRow('Model ziet afbeeldingen', 'Uit = foto’s en screenshots worden als herkende tekst (OCR) doorgegeven', toggleSwitch(cfg.vision, (on) => saveCfg({ vision: on }))),
-        settingRow('API-adres', 'Werkt met elke OpenAI-compatibele API', baseUrl),
-        settingRow('Max. stappen per beurt', `Hoeveel tool-aanroepen DawgAgent achter elkaar mag doen`, maxSteps),
-        settingRow(
-          'Oude gesprekken samenvatten vanaf',
-          'In tokens: daarboven wordt het oudere deel van een lange chat samengevat zodat niet elke stap de hele geschiedenis opnieuw kost. 0 = nooit.',
-          compactAt,
+        h('div', { class: 'row-control' }, keyInput, btn('Opslaan', 'primary', saveKey)),
+      ),
+      h(
+        'div',
+        { class: 'row' },
+        h(
+          'div',
+          { class: 'row-text' },
+          h('div', { class: 'row-label' }, 'Sleutel beheren'),
+          h('div', { class: 'row-hint' }, p.hasKey ? 'Test of verwijder de opgeslagen sleutel.' : 'Maak eerst een sleutel aan bij de aanbieder.'),
+        ),
+        h(
+          'div',
+          { class: 'row-control' },
+          p.keyUrl ? btn('Sleutel aanmaken', 'ghost', () => call('app:openExternal', p.keyUrl), 'external') : null,
+          p.hasKey ? btn('Test', 'ghost', testKey) : null,
+          p.hasKey ? btn('Verwijderen', 'ghost', removeKey) : null,
         ),
       ),
-    ),
-  );
+      settingRow('Model', p.models.length ? `Kies uit ${p.models.length} modellen van ${p.label} — of typ zelf een model-id.` : 'Typ het model-id van deze API.', h('div', {}, modelList, model)),
+      settingRow('Nadenken', 'Meer denken = slimmer maar trager', thinking),
+      settingRow('Model ziet afbeeldingen', 'Uit = foto’s en screenshots worden als herkende tekst (OCR) doorgegeven', toggleSwitch(cur.vision, (on) => saveCfg({ vision: on }))),
+    );
+    if (p.id === 'custom') apiCards.append(settingRow('API-adres', 'Werkt met elke OpenAI-compatibele API', baseUrl));
+    apiCards.append(
+      settingRow('Max. stappen per beurt', `Hoeveel tool-aanroepen DawgAgent achter elkaar mag doen`, maxSteps),
+      settingRow(
+        'Oude gesprekken samenvatten vanaf',
+        'In tokens: daarboven wordt het oudere deel van een lange chat samengevat zodat niet elke stap de hele geschiedenis opnieuw kost. 0 = nooit.',
+        compactAt,
+      ),
+    );
+  };
+
+  inner.append(apiSection);
+  drawApi();
 
   // Gedrag
   const instructions = h('textarea', { class: 'textarea', rows: 5, value: cfg.customInstructions || '', placeholder: 'bv. Antwoord altijd in het Nederlands. Ik werk vooral met Python en Shopify.' });
@@ -4277,6 +4457,7 @@ async function toggleBlox(force) {
 
 async function init() {
   [state.cfg, state.info] = await Promise.all([call('config:get'), call('app:info')]);
+  await loadProviders();
   blox = createBlox({
     h, icon, call, toast, openMenu, openModal, closeModal, confirmDialog, btn, iconBtn, toggleSwitch, md, state,
     settingRow, fmtWhen, saveCfg, showView, newChat, openSession, addPending, addPhotos, toggleBlox,

@@ -1,5 +1,8 @@
-// Streaming client voor de DeepSeek (OpenAI-compatibele) Chat Completions API.
+// Streaming client voor OpenAI-compatibele Chat Completions API's.
+// Welke aanbieder (DeepSeek, Abliteration, eigen API) bepaalt alleen het adres,
+// de sleutel en de denkparameters — de rest van het protocol is gelijk.
 const { httpFetch, describeNetError, isTransientNetError, noteNetError } = require('./http');
+const providers = require('./providers');
 
 // Als er zo lang geen echte data binnenkomt (keep-alives tellen niet), wordt het verzoek opnieuw gedaan.
 const STALL_MS = 150000;
@@ -24,13 +27,9 @@ function friendlyError(status, body) {
     msg = JSON.parse(body).error?.message || body;
   } catch {}
   if (status === 401) return 'Je API-sleutel is ongeldig (401). Controleer hem in Instellingen.';
-  if (status === 402) return 'Onvoldoende saldo op je DeepSeek-account (402).';
+  if (status === 402) return 'Onvoldoende saldo op je account (402).';
   if (status === 429) return 'Te veel verzoeken tegelijk (429). Probeer het zo opnieuw.';
   return `API-fout ${status}: ${String(msg).slice(0, 600)}`;
-}
-
-function isDeepSeek(baseUrl) {
-  return /deepseek\.com/i.test(baseUrl || '');
 }
 
 function endpoint(cfg, pathname) {
@@ -41,19 +40,9 @@ function headers(apiKey) {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` };
 }
 
-// Bouwt de modelparameters (denkmodus) op basis van de instellingen.
+// Bouwt de modelparameters (denkmodus) op basis van de instellingen en de aanbieder.
 function modelParams(cfg) {
-  const params = { model: cfg.model };
-  if (isDeepSeek(cfg.baseUrl)) {
-    if (cfg.thinking === 'off') params.thinking = { type: 'disabled' };
-    else {
-      params.thinking = { type: 'enabled' };
-      params.reasoning_effort = cfg.thinking || 'high';
-    }
-  } else if (cfg.thinking && cfg.thinking !== 'off') {
-    params.reasoning_effort = cfg.thinking;
-  }
-  return params;
+  return { model: cfg.model, ...providers.thinkingParams(cfg) };
 }
 
 async function readStream(res, out, onEvent, onProgress) {
@@ -117,6 +106,7 @@ async function readStream(res, out, onEvent, onProgress) {
 // `out` wordt tijdens het streamen gevuld, zodat een afgebroken antwoord bewaard kan worden.
 async function streamChat({ cfg, apiKey, body, signal, onEvent, out, stallMs = STALL_MS }) {
   const url = endpoint(cfg, '/chat/completions');
+  const providerLabel = providers.label(cfg);
   for (let attempt = 0; ; attempt++) {
     Object.assign(out, { content: '', reasoning_content: '', tool_calls: [], finish_reason: null, usage: null });
     const stall = new AbortController();
@@ -176,11 +166,11 @@ async function streamChat({ cfg, apiKey, body, signal, onEvent, out, stallMs = S
     } catch (e) {
       if (!(e instanceof StallError)) throw e;
       if (attempt < 2) {
-        onEvent?.({ type: 'retry', attempt: attempt + 1, reason: 'DeepSeek reageert niet meer', reset: true });
+        onEvent?.({ type: 'retry', attempt: attempt + 1, reason: `${providerLabel} reageert niet meer`, reset: true });
         continue;
       }
       throw new Error(
-        `DeepSeek stuurt al ${Math.round(stallMs / 60000)} minuten niets terug (${attempt + 1} pogingen). Probeer het zo opnieuw met "ga door", of zet Nadenken lager.`,
+        `${providerLabel} stuurt al ${Math.round(stallMs / 60000)} minuten niets terug (${attempt + 1} pogingen). Probeer het zo opnieuw met "ga door", of zet Nadenken lager.`,
       );
     } finally {
       clearInterval(watchdog);
@@ -214,4 +204,4 @@ async function testKey({ cfg, apiKey }) {
   return (json.data || []).map((m) => m.id);
 }
 
-module.exports = { streamChat, quickChat, testKey, isDeepSeek };
+module.exports = { streamChat, quickChat, testKey };

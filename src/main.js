@@ -47,7 +47,8 @@ const { bridge, syncExtension, EXT_DIR } = require('./browser');
 const { Connectors, parseServersJson } = require('./mcp');
 const { Terminals, ensureTermHelper } = require('./term');
 const { Agent } = require('./agent');
-const { testKey, quickChat, isDeepSeek } = require('./llm');
+const { testKey, quickChat } = require('./llm');
+const providers = require('./providers');
 
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -380,22 +381,75 @@ handle('app:relaunch', () => {
   app.exit(0);
 });
 
-handle('config:get', () => ({ ...store.getConfig(), hasKey: Boolean(store.getApiKey()) }));
+handle('config:get', () => store.configSnapshot());
 handle('config:set', async (patch) => {
-  const cfg = store.setConfig(patch);
+  store.setConfig(patch);
+  const cfg = store.configSnapshot();
   if (patch.connectors) connectors.sync(cfg.connectors);
-  return { ...cfg, hasKey: Boolean(store.getApiKey()) };
+  return cfg;
 });
-handle('apikey:set', async (key) => {
+
+// Het adres van "Eigen API": wat de gebruiker zelf invulde, of de standaard zolang die
+// aanbieder niet actief is (dan staat cfg.baseUrl bij een andere aanbieder).
+const customBaseUrl = (cfg) => (store.activeProvider(cfg) === 'custom' ? cfg.baseUrl : providers.get('custom').baseUrl);
+
+// De aanbieders die de interface mag tonen: met sleutel-status en de modellen die
+// bij het controleren van de sleutel gevonden zijn.
+handle('providers:list', () => {
+  const cfg = store.getConfig();
+  return providers.list().map((p) => ({
+    id: p.id,
+    label: p.label,
+    baseUrl: p.id === 'custom' ? customBaseUrl(cfg) : p.baseUrl,
+    keyHint: p.keyHint,
+    keyUrl: p.keyUrl,
+    keyPrefixes: p.keyPrefixes,
+    defaultModel: p.defaultModel,
+    hasKey: store.hasApiKey(p.id),
+    models: providers.modelsFor(p.id, cfg.providerModels),
+  }));
+});
+
+// De configuratie waarmee een sleutel van deze aanbieder getest wordt.
+function cfgForProvider(id) {
+  const cfg = store.getConfig();
+  const provider = providers.get(id);
+  const known = providers.modelsFor(id, cfg.providerModels).some((m) => m.id === cfg.model);
+  return {
+    ...cfg,
+    provider: id,
+    baseUrl: id === 'custom' ? customBaseUrl(cfg) : provider.baseUrl,
+    model: known ? cfg.model : provider.defaultModel || cfg.model,
+  };
+}
+
+handle('apikey:set', async (key, providerId) => {
+  const id = providers.isProvider(providerId) ? providerId : store.activeProvider();
+  const provider = providers.get(id);
   const clean = store.cleanApiKey(key);
-  if (!/^sk-[A-Za-z0-9_-]{10,}$/.test(clean) && clean.length < 20) {
-    throw new Error(i18n.t('Dit lijkt geen geldige DeepSeek-sleutel. Hij begint met "sk-" — kopieer hem opnieuw van platform.deepseek.com.'));
+  if (!clean) throw new Error(i18n.t('Plak een API-sleutel.'));
+  const prefixOk = !provider.keyPrefixes?.length || provider.keyPrefixes.some((p) => clean.startsWith(p));
+  if (!prefixOk && clean.length < 20) {
+    throw new Error(i18n.t('Dit lijkt geen geldige API-sleutel voor deze aanbieder.'));
   }
-  const models = await testKey({ cfg: store.getConfig(), apiKey: clean });
-  store.setApiKey(clean);
-  return { ok: true, models };
+  const models = await testKey({ cfg: cfgForProvider(id), apiKey: clean });
+  store.setApiKey(clean, id);
+  store.rememberModels(id, models);
+  return { ok: true, provider: id, models };
 });
-handle('apikey:test', async () => testKey({ cfg: store.getConfig(), apiKey: store.getApiKey() }));
+handle('apikey:test', async (providerId) => {
+  const id = providers.isProvider(providerId) ? providerId : store.activeProvider();
+  const apiKey = store.getApiKey(id);
+  if (!apiKey) throw new Error(i18n.t('Nog geen API-sleutel voor deze aanbieder.'));
+  const models = await testKey({ cfg: cfgForProvider(id), apiKey });
+  store.rememberModels(id, models);
+  return { ok: true, provider: id, models };
+});
+handle('apikey:clear', (providerId) => {
+  const id = providers.isProvider(providerId) ? providerId : store.activeProvider();
+  store.clearApiKey(id);
+  return store.configSnapshot();
+});
 
 handle('sessions:list', () => store.listSessions().map((s) => ({ ...s, running: agent.isRunning(s.id) })));
 handle('sessions:new', (workspace) => {
@@ -1026,9 +1080,10 @@ async function brainAutoCapture(sessionId, { force = false, silent = false } = {
   capturing.add(sessionId);
   let raw = '';
   try {
-    // Voor dit achtergrondwerkje het goedkoopste model van de aanbieder (bij DeepSeek: flash),
-    // zodat automatisch onthouden bijna niets kost.
-    const captureCfg = isDeepSeek(cfg.baseUrl) && cfg.model !== 'deepseek-flash' ? { ...cfg, model: 'deepseek-flash' } : cfg;
+    // Voor dit achtergrondwerkje het goedkoopste model van de aanbieder (bij DeepSeek: flash,
+    // bij Abliteration: Large Flash), zodat automatisch onthouden bijna niets kost.
+    const cheap = providers.cheapModel(cfg);
+    const captureCfg = cheap && cfg.model !== cheap ? { ...cfg, model: cheap } : cfg;
     raw = await quickChat({
       cfg: captureCfg,
       apiKey,
@@ -1170,14 +1225,14 @@ handle('blox:doctor', async () => {
   const cfg = store.getConfig();
   const rows = [];
   const add = (check, ok, detail) => rows.push({ check, ok, detail });
-  add('API-sleutel', Boolean(store.getApiKey()), store.getApiKey() ? 'opgeslagen in DawgAgent' : 'niet ingesteld — Instellingen → Model & API');
+  add('API-sleutel', Boolean(store.getApiKey()), store.getApiKey() ? `opgeslagen in DawgAgent (${providers.label(cfg)})` : 'niet ingesteld — Instellingen → Model & API');
   if (store.getApiKey()) {
     try {
       const models = await testKey({ cfg, apiKey: store.getApiKey() });
-      add('DeepSeek API', true, `bereikbaar · modellen: ${models.join(', ') || '?'}`);
+      add(`${providers.label(cfg)} API`, true, `bereikbaar · modellen: ${models.join(', ') || '?'}`);
       if (models.length && !models.includes(cfg.model)) add('Model', false, `"${cfg.model}" staat niet in de lijst`);
     } catch (e) {
-      add('DeepSeek API', false, e.message);
+      add(`${providers.label(cfg)} API`, false, e.message);
     }
   }
   add('Endpoint', true, `${cfg.baseUrl} · model ${cfg.model} · nadenken ${cfg.thinking}`);
