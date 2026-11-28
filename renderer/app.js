@@ -266,6 +266,7 @@ const state = {
   view: 'chat',
   pending: [],
   live: null,
+  balance: null, // laatst opgehaalde saldo van de actieve aanbieder
   connectors: [],
   skills: [],
   todosOpen: true,
@@ -361,13 +362,51 @@ async function loadProviders() {
   }
   return MODEL_PROVIDERS;
 }
-
 const providerOf = (id) => MODEL_PROVIDERS.find((p) => p.id === id) || null;
 const activeProvider = () => providerOf(state.cfg?.provider) || MODEL_PROVIDERS[0] || null;
 const switchableProviders = () => MODEL_PROVIDERS.filter((p) => p.id !== 'custom');
 const allModels = () =>
   switchableProviders().flatMap((p) => p.models.map((m) => ({ ...m, provider: p.id, providerLabel: p.label, hasKey: p.hasKey })));
 const modelLabel = (id) => allModels().find((m) => m.id === id)?.label || id;
+
+// ---------- saldo ----------
+const money = (amount, currency = 'USD') => {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '—';
+  try {
+    return new Intl.NumberFormat(dateLocale, { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).format(n);
+  } catch {
+    return `${currency} ${n.toFixed(2)}`;
+  }
+};
+
+function balanceLabel(res) {
+  if (!res || !res.ok) return '';
+  if (res.provider === 'deepseek') return (res.balances || []).map((b) => money(b.amount, b.currency)).join(' · ') || '—';
+  return money(res.remaining, res.currency || 'USD');
+}
+
+function balanceDetail(res) {
+  if (!res || !res.ok) return res?.error || 'Saldo niet beschikbaar';
+  if (res.provider === 'deepseek') return res.available === false ? 'Saldo te laag voor API-aanroepen' : 'Beschikbaar volgens DeepSeek';
+  return `${money(res.total, res.currency)} gekocht · ${money(res.used, res.currency)} gebruikt`;
+}
+
+// Haalt het saldo van één aanbieder op (standaard de actieve) en bewaart het voor
+// het modelmenu en de tooltip van de model-chip.
+async function refreshBalance(providerId = state.cfg?.provider, force = false) {
+  if (!providerId) return null;
+  try {
+    const res = await call('balance:get', providerId, force);
+    if (res?.provider === state.cfg?.provider) {
+      state.balance = res;
+      renderComposer(); // tooltip van de model-chip bijwerken
+    }
+    return res;
+  } catch {
+    return null;
+  }
+}
 
 // ---------- menu & modal ----------
 function closeMenu() {
@@ -1876,7 +1915,7 @@ function renderComposer() {
   const provider = activeProvider();
   $('#chip-model').textContent = '';
   $('#chip-model').append(h('span', { class: 'label' }, `${modelLabel(cfg.model)}${think}`), icon('down', 13));
-  $('#chip-model').title = `${provider?.label || 'API'} · ${cfg.model} · ${cfg.baseUrl}${cfg.hasKey ? '' : ' — nog geen sleutel'}`;
+  $('#chip-model').title = `${provider?.label || 'API'} · ${cfg.model} · ${cfg.baseUrl}${cfg.hasKey ? '' : ' — nog geen sleutel'}${state.balance?.provider === cfg.provider && state.balance?.ok ? ` · saldo ${balanceLabel(state.balance)}` : ''}`;
   $('#composer-hint').textContent = s?.running
     ? `DawgAgent werkt… druk op Esc om te stoppen`
     : cfg.hasKey
@@ -1887,6 +1926,10 @@ function renderComposer() {
 
 async function saveCfg(patch) {
   state.cfg = await call('config:set', patch);
+  if ('provider' in patch) {
+    state.balance = null;
+    refreshBalance(state.cfg.provider);
+  }
   renderComposer();
 }
 
@@ -2085,10 +2128,16 @@ function modelMenu(anchor) {
     }
   }
   if (!allModels().some((m) => m.id === cfg.model)) items.push({ label: cfg.model, desc: 'Eigen model (Instellingen)', checked: true, action: () => {} });
+  // Saldo van de actieve aanbieder (uit de cache van het laatst opgehaalde saldo).
+  if (state.balance?.provider === cfg.provider && state.balance?.ok) {
+    items.push('-', { label: `Saldo: ${balanceLabel(state.balance)}`, desc: balanceDetail(state.balance), action: () => showView('settings') });
+  }
   items.push('-', { header: true, label: 'Nadenken' });
   for (const [id, label] of Object.entries(THINKING)) items.push({ label, checked: cfg.thinking === id, action: () => saveCfg({ thinking: id }) });
   items.push('-', { label: 'API-sleutels beheren', icon: 'settings', action: () => showView('settings') });
   openMenu(anchor, items, { align: 'right' });
+  // Voor de volgende keer dat het menu opengaat: saldo alvast (uit cache) bijwerken.
+  refreshBalance(cfg.provider).then(() => {});
 }
 
 // Van model wisselen: aanbieder, adres, model en of het model afbeeldingen ziet gaan
@@ -3137,6 +3186,27 @@ async function renderSettings() {
       renderComposer();
     };
 
+    // Saldo van deze aanbieder: direct ophalen, met een knop om te verversen.
+    const balanceValue = h('div', { class: 'row-hint', style: 'color: var(--text); font-weight: 550; font-size: 13.5px' }, p.hasKey ? '…' : '—');
+    const balanceHint = h('div', { class: 'row-hint' }, p.hasKey ? 'Saldo ophalen…' : 'Nog geen sleutel.');
+    const loadBalance = async (force = false) => {
+      if (!p.hasKey) return;
+      balanceValue.textContent = '…';
+      balanceHint.textContent = 'Saldo ophalen…';
+      const res = await call('balance:get', p.id, force).catch((e) => ({ ok: false, provider: p.id, error: e.message }));
+      if (p.id === state.cfg.provider) {
+        state.balance = res;
+        renderComposer();
+      }
+      if (res?.ok) {
+        balanceValue.textContent = balanceLabel(res) || '—';
+        balanceHint.textContent = balanceDetail(res);
+      } else {
+        balanceValue.textContent = '—';
+        balanceHint.textContent = res?.error || 'Saldo niet beschikbaar';
+      }
+    };
+
     // Model: kiezen uit de lijst of zelf een id typen (voor een eigen API).
     const listId = `model-list-${p.id}`;
     const modelList = h('datalist', { id: listId });
@@ -3189,6 +3259,7 @@ async function renderSettings() {
         ),
       ),
       settingRow('Model', p.models.length ? `Kies uit ${p.models.length} modellen van ${p.label} — of typ zelf een model-id.` : 'Typ het model-id van deze API.', h('div', {}, modelList, model)),
+      settingRow('Saldo', balanceHint, h('div', { class: 'row-control' }, balanceValue, p.hasKey ? btn('Verversen', 'ghost', () => loadBalance(true), 'refresh') : null)),
       settingRow('Nadenken', 'Meer denken = slimmer maar trager', thinking),
       settingRow('Model ziet afbeeldingen', 'Uit = foto’s en screenshots worden als herkende tekst (OCR) doorgegeven', toggleSwitch(cur.vision, (on) => saveCfg({ vision: on }))),
     );
@@ -3201,6 +3272,7 @@ async function renderSettings() {
         compactAt,
       ),
     );
+    if (p.hasKey) loadBalance();
   };
 
   inner.append(apiSection);
@@ -4458,6 +4530,7 @@ async function toggleBlox(force) {
 async function init() {
   [state.cfg, state.info] = await Promise.all([call('config:get'), call('app:info')]);
   await loadProviders();
+  refreshBalance(state.cfg.provider);
   blox = createBlox({
     h, icon, call, toast, openMenu, openModal, closeModal, confirmDialog, btn, iconBtn, toggleSwitch, md, state,
     settingRow, fmtWhen, saveCfg, showView, newChat, openSession, addPending, addPhotos, toggleBlox,

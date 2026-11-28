@@ -49,6 +49,7 @@ const { Terminals, ensureTermHelper } = require('./term');
 const { Agent } = require('./agent');
 const { testKey, quickChat } = require('./llm');
 const providers = require('./providers');
+const billing = require('./billing');
 
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -434,6 +435,7 @@ handle('apikey:set', async (key, providerId) => {
   }
   const models = await testKey({ cfg: cfgForProvider(id), apiKey: clean });
   store.setApiKey(clean, id);
+  billing.clear(id);
   store.rememberModels(id, models);
   return { ok: true, provider: id, models };
 });
@@ -448,7 +450,16 @@ handle('apikey:test', async (providerId) => {
 handle('apikey:clear', (providerId) => {
   const id = providers.isProvider(providerId) ? providerId : store.activeProvider();
   store.clearApiKey(id);
+  billing.clear(id);
   return store.configSnapshot();
+});
+
+// Het saldo van de gekozen (of opgegeven) aanbieder. De interface toont het in
+// Instellingen → Model & API en in het modelmenu.
+handle('balance:get', (providerId, force) => {
+  const cfg = store.getConfig();
+  const id = providers.isProvider(providerId) ? providerId : store.activeProvider(cfg);
+  return billing.get({ providerId: id, cfg, apiKey: store.getApiKey(id), force: Boolean(force) });
 });
 
 handle('sessions:list', () => store.listSessions().map((s) => ({ ...s, running: agent.isRunning(s.id) })));

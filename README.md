@@ -26,7 +26,7 @@ Maak er een echte app van in `~/Applications` (met eigen icoon, te vinden via Sp
 npm run make-app
 ```
 
-Bij de eerste start plak je een API-sleutel: DeepSeek (platform.deepseek.com) of Abliteration (abliteration.ai/console/api-keys). Elke aanbieder heeft zijn eigen sleutel; alles wordt alleen lokaal opgeslagen. In **Instellingen → Model & API** beheer je ze en kies je het model.
+Bij de eerste start plak je een API-sleutel: DeepSeek (platform.deepseek.com) of Abliteration (abliteration.ai/console/api-keys). Elke aanbieder heeft zijn eigen sleutel; alles wordt alleen lokaal opgeslagen. In **Instellingen → Model & API** beheer je ze en kies je het model — daar zie je ook hoeveel saldo er nog op de gekozen API staat (DeepSeek via `/user/balance`, Abliteration via `/v1/credits`), met een knop om te verversen. Hetzelfde bedrag staat in het modelmenu onder de chat.
 
 ## Gebruik
 
