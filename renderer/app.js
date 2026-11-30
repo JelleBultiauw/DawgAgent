@@ -464,15 +464,46 @@ function openMenu(anchor, items, { align = 'left', width } = {}) {
   }
   menu.hidden = false;
   menu.style.minWidth = width ? `${width}px` : '';
+  menu.style.maxHeight = ''; // van een vorige keer opruimen
   const r = anchor.getBoundingClientRect();
-  const mh = menu.offsetHeight;
   const mw = menu.offsetWidth;
-  let top = r.top - mh - 8;
-  if (top < 8) top = r.bottom + 8;
+  const vh = window.innerHeight;
+  const gap = 8;
+  // Het menu opent bij voorkeur naar boven: daar zit bij de onderbalk en de
+  // zijbalk altijd ruimte. Naar beneden mag alleen als het daar écht past,
+  // anders valt het onder de rand van het scherm.
+  const spaceAbove = r.top - gap * 2;
+  const spaceBelow = vh - r.bottom - gap * 2;
+  let mh = menu.offsetHeight;
+  let top;
+  if (mh <= spaceAbove) {
+    top = r.top - mh - gap;
+  } else if (mh <= spaceBelow) {
+    top = r.bottom + gap;
+  } else {
+    // Past aan geen van beide kanten: de ruimste kant nemen en daar scrollen.
+    // Iets minder dan de volledige ruimte, zodat het menu niet het halve scherm
+    // (of erger) bedekt en je de knop waar het bij hoort blijft zien.
+    const up = spaceAbove >= spaceBelow;
+    const ruimte = Math.min(up ? spaceAbove : spaceBelow, Math.max(240, Math.round(vh * 0.62)));
+    menu.style.maxHeight = `${Math.max(140, ruimte)}px`;
+    mh = menu.offsetHeight;
+    top = up ? r.top - mh - gap : r.bottom + gap;
+  }
+  // Nooit buiten het scherm: de bovenkant minimaal 8px, de onderkant maximaal 8px eraf.
+  top = Math.max(8, Math.min(top, vh - mh - 8));
   let left = align === 'right' ? r.right - mw : r.left;
   left = Math.max(8, Math.min(left, window.innerWidth - mw - 8));
   menu.style.top = `${top}px`;
   menu.style.left = `${left}px`;
+  // Het menu-element wordt hergebruikt: begin bovenaan en scroll de gekozen rij in beeld.
+  menu.scrollTop = 0;
+  const gekozen = menu.querySelector('.menu-item .check')?.closest('.menu-item');
+  if (gekozen && menu.scrollHeight > menu.clientHeight) {
+    const mb = menu.getBoundingClientRect();
+    const sb = gekozen.getBoundingClientRect();
+    menu.scrollTop += sb.top + sb.height / 2 - (mb.top + mb.height / 2);
+  }
 }
 
 document.addEventListener('mousedown', (e) => {
