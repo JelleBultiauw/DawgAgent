@@ -1,5 +1,5 @@
 // Streaming client voor OpenAI-compatibele Chat Completions API's.
-// Welke aanbieder (DeepSeek, Abliteration, eigen API) bepaalt alleen het adres,
+// Welke aanbieder (DeepSeek, Abliteration, Oathbreaker, eigen API) bepaalt alleen het adres,
 // de sleutel en de denkparameters — de rest van het protocol is gelijk.
 const { httpFetch, describeNetError, isTransientNetError, noteNetError } = require('./http');
 const providers = require('./providers');
@@ -181,10 +181,13 @@ async function streamChat({ cfg, apiKey, body, signal, onEvent, out, stallMs = S
 // Kleine niet-streamende aanroep (bijv. voor chattitels).
 async function quickChat({ cfg, apiKey, messages, maxTokens = 60 }) {
   const params = modelParams({ ...cfg, thinking: 'off' });
+  // Aanbieders die altijd nadenken (Oathbreaker) tellen die redenering mee in
+  // max_tokens; met een klein budget komt er dan niets uit. Geef ze wat ruimte.
+  const budget = providers.get(providers.detect(cfg)).alwaysReasoning ? Math.max(maxTokens, 500) : maxTokens;
   const res = await httpFetch(endpoint(cfg, '/chat/completions'), {
     method: 'POST',
     headers: headers(apiKey),
-    body: JSON.stringify({ ...params, messages, max_tokens: maxTokens }),
+    body: JSON.stringify({ ...params, messages, max_tokens: budget }),
     signal: AbortSignal.timeout(60000),
   });
   if (!res.ok) throw new Error(friendlyError(res.status, await res.text().catch(() => '')));

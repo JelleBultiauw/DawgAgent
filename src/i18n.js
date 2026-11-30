@@ -34,6 +34,8 @@ const MAIN_STRINGS = {
     'Plak een API-sleutel.': 'Paste an API key.',
     'Nog geen API-sleutel voor deze aanbieder.': 'No API key for this provider yet.',
     'Dit lijkt geen geldige API-sleutel voor deze aanbieder.': 'This does not look like a valid API key for this provider.',
+    'Het antwoord van Oathbreaker bevatte geen saldo.': 'The Oathbreaker response did not contain a balance.',
+    'Saldo is alleen bekend bij DeepSeek, Abliteration en Oathbreaker.': 'Balance is only available for DeepSeek, Abliteration and Oathbreaker.',
     'DawgAgent bestuurt je computer': 'DawgAgent is controlling your computer',
     'Bezig…': 'Working…',
     'Stop': 'Stop',

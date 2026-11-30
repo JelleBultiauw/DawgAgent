@@ -389,6 +389,12 @@ function balanceLabel(res) {
 function balanceDetail(res) {
   if (!res || !res.ok) return res?.error || 'Saldo niet beschikbaar';
   if (res.provider === 'deepseek') return res.available === false ? 'Saldo te laag voor API-aanroepen' : 'Beschikbaar volgens DeepSeek';
+  if (res.provider === 'oathbreaker') {
+    const bits = [`${money(res.remaining, res.currency || 'USD')} beschikbaar`];
+    if (res.held) bits.push(`${money(res.held, res.currency || 'USD')} gereserveerd`);
+    if (res.live === false) bits.push('testtegoed');
+    return bits.join(' · ');
+  }
   return `${money(res.total, res.currency)} gekocht · ${money(res.used, res.currency)} gebruikt`;
 }
 
@@ -3260,8 +3266,10 @@ async function renderSettings() {
       ),
       settingRow('Model', p.models.length ? `Kies uit ${p.models.length} modellen van ${p.label} — of typ zelf een model-id.` : 'Typ het model-id van deze API.', h('div', {}, modelList, model)),
       settingRow('Saldo', balanceHint, h('div', { class: 'row-control' }, balanceValue, p.hasKey ? btn('Verversen', 'ghost', () => loadBalance(true), 'refresh') : null)),
-      settingRow('Nadenken', 'Meer denken = slimmer maar trager', thinking),
-      settingRow('Model ziet afbeeldingen', 'Uit = foto’s en screenshots worden als herkende tekst (OCR) doorgegeven', toggleSwitch(cur.vision, (on) => saveCfg({ vision: on }))),
+      settingRow('Nadenken', p.alwaysReasoning ? 'Oathbreaker denkt altijd: “uit” wordt het laagste niveau (laag)' : 'Meer denken = slimmer maar trager', thinking),
+      p.vision === false
+        ? settingRow('Model ziet afbeeldingen', 'Deze modellen lezen alleen tekst; foto’s en screenshots gaan als herkende tekst (OCR) mee', h('div', { class: 'row-hint' }, 'Niet ondersteund'))
+        : settingRow('Model ziet afbeeldingen', 'Uit = foto’s en screenshots worden als herkende tekst (OCR) doorgegeven', toggleSwitch(cur.vision, (on) => saveCfg({ vision: on }))),
     );
     if (p.id === 'custom') apiCards.append(settingRow('API-adres', 'Werkt met elke OpenAI-compatibele API', baseUrl));
     apiCards.append(

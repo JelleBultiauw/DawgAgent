@@ -407,6 +407,8 @@ handle('providers:list', () => {
     keyPrefixes: p.keyPrefixes,
     defaultModel: p.defaultModel,
     hasKey: store.hasApiKey(p.id),
+    vision: p.vision !== false,
+    alwaysReasoning: Boolean(p.alwaysReasoning),
     models: providers.modelsFor(p.id, cfg.providerModels),
   }));
 });

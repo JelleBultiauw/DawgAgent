@@ -1,4 +1,4 @@
-// De aanbieders waar DawgAgent mee kan werken. Alle drie zijn OpenAI-compatibel
+// De aanbieders waar DawgAgent mee kan werken. Alle vier zijn OpenAI-compatibel
 // (/chat/completions en /models); alleen het adres, de sleutel en de modellen verschillen.
 // Deze lijst is de enige plek waar dat staat: het hoofdproces én de interface lezen hem hier.
 const PROVIDERS = {
@@ -34,6 +34,28 @@ const PROVIDERS = {
       { id: 'abliterated-model-large-flash', label: 'Abliterated Large Flash', desc: 'DeepSeek V4.1 Flash · 1M context · ziet afbeeldingen', vision: true },
       { id: 'abliterated-model', label: 'Abliterated Model', desc: '262k context · ziet afbeeldingen', vision: true },
       { id: 'abliterated-model-large', label: 'Abliterated Large (oud)', desc: 'Verouderd model, blijft werken', vision: false },
+    ],
+  },
+  oathbreaker: {
+    id: 'oathbreaker',
+    label: 'Oathbreaker',
+    baseUrl: 'https://oathbreaker.ai/v1',
+    keyHint: 'plak je Oathbreaker-sleutel…',
+    // Het sleutelformaat staat niet in de documentatie; niet op een prefix controleren.
+    keyPrefixes: [],
+    keyUrl: 'https://oathbreaker.ai/dashboard',
+    env: 'OATHBREAKER_API_KEY',
+    defaultModel: 'oathbreaker-glm-5.3',
+    cheapModel: 'oathbreaker-glm-5.3-flash',
+    thinking: 'oathbreaker', // reasoning_effort: low | high | max (altijd aan)
+    alwaysReasoning: true, // de redenering telt mee in max_tokens: kleine budgetten geven een leeg antwoord
+    vision: false, // deze modellen lezen alleen tekst; ook voor modellen die /models nog niet kende
+    models: [
+      { id: 'oathbreaker-glm-5.3', label: 'Oathbreaker GLM-5.3', desc: 'GLM-5.3 Abliterated · 131k context · tekst · $3/$4 per 1M', vision: false },
+      { id: 'oathbreaker-glm-5.3-flash', label: 'Oathbreaker Flash', desc: 'GLM-5.3 Flash · 131k context · tekst · $0,40/$1,20 per 1M', vision: false },
+      { id: 'oathbreaker-deepseek-v4.1-flash', label: 'Oathbreaker DeepSeek V4.1 Flash', desc: 'DeepSeek V4.1 Flash Abliterated · 131k context · tekst · $0,40/$1,20 per 1M', vision: false },
+      { id: 'oathbreaker-deepseek-v4.1-flash-fast', label: 'Oathbreaker DeepSeek Fast', desc: 'DeepSeek V4.1 Flash Fast · 131k context · tekst · $0,50/$1,50 per 1M', vision: false },
+      { id: 'oathbreaker-kimi-k3.1-pro', label: 'Oathbreaker Kimi K3.1 Pro', desc: 'Kimi K3.1 Pro Abliterated · 131k context · tekst · $4,50/$9 per 1M', vision: false },
     ],
   },
   custom: {
@@ -72,6 +94,7 @@ function detect(cfg = {}) {
   if (cfg.provider === 'custom') return 'custom';
   if (/deepseek\.com/i.test(url)) return 'deepseek';
   if (/abliteration\.(ai|cc)/i.test(url)) return 'abliteration';
+  if (/oathbreaker\.ai/i.test(url)) return 'oathbreaker';
   if (isProvider(cfg.provider) && !url) return cfg.provider;
   if (isProvider(cfg.provider) && cfg.provider !== 'deepseek') return cfg.provider;
   return url ? 'custom' : 'deepseek';
@@ -90,7 +113,7 @@ function modelsFor(providerId, found = {}) {
   for (const id of found?.[provider.id] || []) {
     if (known.has(id)) continue;
     known.add(id);
-    models.push({ id, label: id, desc: 'Ontdekt bij deze aanbieder', vision: true, provider: provider.id, providerLabel: provider.label });
+    models.push({ id, label: id, desc: 'Ontdekt bij deze aanbieder', vision: provider.vision !== false, provider: provider.id, providerLabel: provider.label });
   }
   return models;
 }
@@ -107,7 +130,9 @@ function cheapModel(cfg = {}) {
 
 // De denkparameters per aanbieder.
 // DeepSeek wil thinking:{type} en reasoning_effort; Abliteration kent alleen
-// reasoning_effort met none/low/high/max (none = niet nadenken).
+// reasoning_effort met none/low/high/max (none = niet nadenken). Oathbreaker denkt
+// altijd: low/high/max, en "uit" wordt daar het laagste niveau (low) — de gateway
+// rondt none/minimal/medium zelf ook naar low af.
 function thinkingParams(cfg = {}) {
   const id = detect(cfg);
   const level = cfg.thinking || 'high';
@@ -116,6 +141,7 @@ function thinkingParams(cfg = {}) {
     return { thinking: { type: 'enabled' }, reasoning_effort: level };
   }
   if (id === 'abliteration') return { reasoning_effort: level === 'off' ? 'none' : level };
+  if (id === 'oathbreaker') return { reasoning_effort: level === 'off' ? 'low' : level };
   // Eigen API: niets meesturen als nadenken uit staat, anders de gevraagde inspanning.
   return level === 'off' ? {} : { reasoning_effort: level };
 }

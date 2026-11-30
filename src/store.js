@@ -17,7 +17,7 @@ const PATHS = {
 for (const dir of Object.values(PATHS)) fs.mkdirSync(dir, { recursive: true });
 
 const DEFAULTS = {
-  provider: 'deepseek', // deepseek | abliteration | custom — zie src/providers.js
+  provider: 'deepseek', // deepseek | abliteration | oathbreaker | custom — zie src/providers.js
   baseUrl: 'https://api.deepseek.com',
   model: 'deepseek-flash',
   providerModels: {}, // wat /v1/models per aanbieder teruggaf: { abliteration: ['…'] }
@@ -92,6 +92,8 @@ function setConfig(patch) {
       const info = providers.modelInfo(patch.provider, provider.defaultModel, next.providerModels);
       if (info && !('vision' in patch)) next.vision = info.vision !== false;
     }
+    // Een aanbieder die alleen tekst leest (Oathbreaker): nooit afbeeldingen meesturen.
+    if (!('vision' in patch) && provider.vision === false) next.vision = false;
   }
   writeJson(CONFIG_FILE, next);
   return next;

@@ -1,6 +1,6 @@
 # DawgAgent
 
-Je eigen agent-app — vergelijkbaar met Claude Code of Codex, maar met een simpele Mac-interface. Werkt met DeepSeek, Abliteration of elke eigen OpenAI-compatibele API; je wisselt tussen modellen met de model-chip onder het invoerveld.
+Je eigen agent-app — vergelijkbaar met Claude Code of Codex, maar met een simpele Mac-interface. Werkt met DeepSeek, Abliteration, Oathbreaker of elke eigen OpenAI-compatibele API; je wisselt tussen modellen met de model-chip onder het invoerveld.
 
 - **Chatten & laten werken**: DawgAgent leest en bewerkt bestanden, draait commando’s, zoekt op het web en houdt een takenlijst bij.
 - **Uploaden**: foto’s, spreadsheets (Excel/CSV/Numbers, alle tabbladen), PDF, Word, code en hele mappen. Via de **+**-knop, slepen of plakken (⌘V). Wat je toevoegt zie je als **thumbnail** boven het invoerveld (foto’s) of als bestandslabel, met een kruisje om het weg te halen — plakken kan ook met een screenshot (⌃⇧⌘4) of een foto die je in Finder met ⌘C kopieerde.
@@ -26,7 +26,7 @@ Maak er een echte app van in `~/Applications` (met eigen icoon, te vinden via Sp
 npm run make-app
 ```
 
-Bij de eerste start plak je een API-sleutel: DeepSeek (platform.deepseek.com) of Abliteration (abliteration.ai/console/api-keys). Elke aanbieder heeft zijn eigen sleutel; alles wordt alleen lokaal opgeslagen. In **Instellingen → Model & API** beheer je ze en kies je het model — daar zie je ook hoeveel saldo er nog op de gekozen API staat (DeepSeek via `/user/balance`, Abliteration via `/v1/credits`), met een knop om te verversen. Hetzelfde bedrag staat in het modelmenu onder de chat.
+Bij de eerste start plak je een API-sleutel: DeepSeek (platform.deepseek.com), Abliteration (abliteration.ai/console/api-keys) of Oathbreaker (oathbreaker.ai/dashboard). Elke aanbieder heeft zijn eigen sleutel; alles wordt alleen lokaal opgeslagen. In **Instellingen → Model & API** beheer je ze en kies je het model — daar zie je ook hoeveel saldo er nog op de gekozen API staat (DeepSeek via `/user/balance`, Abliteration via `/v1/credits`, Oathbreaker via `/v1/account/balance`), met een knop om te verversen. Hetzelfde bedrag staat in het modelmenu onder de chat.
 
 ## Gebruik
 

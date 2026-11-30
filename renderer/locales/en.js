@@ -287,7 +287,20 @@ export default {
     'Geen toegang tot het saldo (403)': 'No access to the balance (403)',
     'Te veel verzoeken (429), probeer zo opnieuw': 'Too many requests (429), try again shortly',
     'Nog geen API-sleutel voor deze aanbieder.': 'No API key for this provider yet.',
-    'Saldo is alleen bekend bij DeepSeek en Abliteration.': 'Balance is only available for DeepSeek and Abliteration.',
+    'Saldo is alleen bekend bij DeepSeek, Abliteration en Oathbreaker.': 'Balance is only available for DeepSeek, Abliteration and Oathbreaker.',
+    'Het antwoord van Oathbreaker bevatte geen saldo.': 'The Oathbreaker response did not contain a balance.',
+    'Oathbreaker denkt altijd: “uit” wordt het laagste niveau (laag)': 'Oathbreaker always reasons: “off” becomes the lowest level (low)',
+    'Deze modellen lezen alleen tekst; foto’s en screenshots gaan als herkende tekst (OCR) mee':
+      'These models read text only; photos and screenshots go along as recognised text (OCR)',
+    'Niet ondersteund': 'Not supported',
+    'GLM-5.3 Abliterated · 131k context · tekst · $3/$4 per 1M': 'GLM-5.3 Abliterated · 131k context · text · $3/$4 per 1M',
+    'GLM-5.3 Flash · 131k context · tekst · $0,40/$1,20 per 1M': 'GLM-5.3 Flash · 131k context · text · $0.40/$1.20 per 1M',
+    'DeepSeek V4.1 Flash Abliterated · 131k context · tekst · $0,40/$1,20 per 1M':
+      'DeepSeek V4.1 Flash Abliterated · 131k context · text · $0.40/$1.20 per 1M',
+    'DeepSeek V4.1 Flash Fast · 131k context · tekst · $0,50/$1,50 per 1M':
+      'DeepSeek V4.1 Flash Fast · 131k context · text · $0.50/$1.50 per 1M',
+    'Kimi K3.1 Pro Abliterated · 131k context · tekst · $4,50/$9 per 1M': 'Kimi K3.1 Pro Abliterated · 131k context · text · $4.50/$9 per 1M',
+    'plak je Oathbreaker-sleutel…': 'paste your Oathbreaker key…',
     'Oude gesprekken samenvatten vanaf': 'Summarise older conversations from',
     'In tokens: daarboven wordt het oudere deel van een lange chat samengevat zodat niet elke stap de hele geschiedenis opnieuw kost. 0 = nooit.':
       'In tokens: above this the older part of a long chat is summarised so every step does not resend the whole history. 0 = never.',
@@ -905,6 +918,9 @@ export default {
 
   // Teksten met wisselende stukken erin: [regex, vervanging]
   patterns: [
+    [/^([$€£].+) beschikbaar · (.+) gereserveerd · testtegoed$/, '$1 available · $2 held · test credit'],
+    [/^([$€£].+) beschikbaar · (.+) gereserveerd$/, '$1 available · $2 held'],
+    [/^([$€£].+) beschikbaar$/, '$1 available'],
     [/^Study aan — pittige vragen, niets overgeslagen(.*)$/, 'Study on — hard questions, nothing skipped$1'],
     [/^Proeftoets aan — geen hints, alleen toetsen(.*)$/, 'Mock exam on — no hints, testing only$1'],
     [/^(.+?) staat in het paneel(.*)$/, '$1 is in the side panel$2'],

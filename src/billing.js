@@ -1,7 +1,9 @@
 // Saldo (tegoed) van de gekozen aanbieder.
 // DeepSeek: GET /user/balance → balance_infos[].total_balance (per valuta).
 // Abliteration: GET /v1/credits → data.total_credits (gekocht) en data.total_usage (gebruikt),
-// het overgebleven bedrag is het verschil. Beide zijn OpenAI-achtige JSON met een bearer-token.
+// het overgebleven bedrag is het verschil. Oathbreaker: GET /v1/account/balance → total,
+// held en available in USD (held = gereserveerd voor een lopend verzoek).
+// Alle drie zijn OpenAI-achtige JSON met een bearer-token.
 const crypto = require('crypto');
 const { httpFetch, describeNetError } = require('./http');
 const providers = require('./providers');
@@ -64,7 +66,39 @@ async function fetchBalance(providerId, cfg, apiKey) {
     };
   }
 
-  return { ok: false, provider: providerId, error: 'Saldo is alleen bekend bij DeepSeek en Abliteration.' };
+  if (providerId === 'oathbreaker') {
+    const json = await getJson(`${base}/account/balance`, apiKey);
+    // De velden staan los of onder "data"; namen zijn *_usd. Onbekend veld = overslaan.
+    const d = json.data && typeof json.data === 'object' ? json.data : json;
+    const num = (...names) => {
+      for (const name of names) {
+        const value = d[name];
+        if (value !== undefined && value !== null && Number.isFinite(Number(value))) return Number(value);
+      }
+      return null;
+    };
+    const round = (n) => Math.round(n * 100) / 100;
+    const total = num('total_usd', 'total');
+    const held = num('held_usd', 'held', 'held_credit', 'held_balance');
+    const available = num('available_usd', 'available', 'available_credit');
+    const remaining = available ?? (total !== null && held !== null ? total - held : total);
+    if (remaining === null) {
+      return { ok: false, provider: providerId, error: 'Het antwoord van Oathbreaker bevatte geen saldo.' };
+    }
+    return {
+      ok: true,
+      provider: providerId,
+      currency: 'USD',
+      remaining: round(remaining),
+      total: total === null ? round(remaining) : round(total),
+      held: round(held || 0),
+      chatOnly: round(num('chat_only_usd') || 0),
+      live: typeof d.live === 'boolean' ? d.live : null,
+      status: typeof d.status === 'string' ? d.status : '',
+    };
+  }
+
+  return { ok: false, provider: providerId, error: 'Saldo is alleen bekend bij DeepSeek, Abliteration en Oathbreaker.' };
 }
 
 // `force` slaat de cache over (de knop "Verversen").
