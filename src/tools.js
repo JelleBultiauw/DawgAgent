@@ -919,6 +919,7 @@ function buildTools({ cfg, connectors }) {
     tools.push({
       name: def.name,
       kind: 'mcp',
+      connector: def.connectorName,
       description: `[Connector ${def.connectorName}] ${def.description}`.slice(0, 1000),
       parameters: normalizeSchema(def.parameters),
       summary: () => `${def.connectorName} · ${def.toolName}`,
@@ -933,6 +934,36 @@ function toApiTools(tools) {
   return tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
 }
 
+// Sommige aanbieders nemen maar een beperkt aantal tools per verzoek aan: Oathbreaker
+// geeft bij meer dan 128 (en bij een lege lijst) een 400 "Provide between 1 and 128
+// function tools". De eigen tools blijven altijd staan; de connectortools verdelen we
+// om de beurt, zodat elke connector iets houdt in plaats van dat de laatste connector
+// (die onderaan de lijst staat) alles kwijt is.
+function limitTools(tools, max = Infinity) {
+  if (!(tools.length > max)) return tools;
+  const eigen = tools.filter((t) => t.kind !== 'mcp');
+  const mcp = tools.filter((t) => t.kind === 'mcp');
+  const ruimte = Math.max(0, max - eigen.length);
+  const groepen = new Map();
+  for (const t of mcp) {
+    const key = t.connector || 'connector';
+    if (!groepen.has(key)) groepen.set(key, []);
+    groepen.get(key).push(t);
+  }
+  const gekozen = new Set();
+  for (let i = 0; gekozen.size < ruimte; i++) {
+    let nog = false;
+    for (const lijst of groepen.values()) {
+      if (i < lijst.length && gekozen.size < ruimte) {
+        gekozen.add(lijst[i]);
+        nog = true;
+      }
+    }
+    if (!nog) break;
+  }
+  return [...eigen, ...mcp.filter((t) => gekozen.has(t))];
+}
+
 function needsApproval(tool, cfg, session, kind = tool.kind) {
   if (cfg.approval === 'auto') return false;
   if (kind === 'read' || kind === 'computer-read' || kind === 'browser-read') return false;
@@ -942,4 +973,4 @@ function needsApproval(tool, cfg, session, kind = tool.kind) {
   return true;
 }
 
-module.exports = { buildTools, toApiTools, needsApproval, resolvePath };
+module.exports = { buildTools, toApiTools, limitTools, needsApproval, resolvePath };

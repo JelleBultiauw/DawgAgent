@@ -50,6 +50,7 @@ const PROVIDERS = {
     thinking: 'oathbreaker', // reasoning_effort: low | high | max (altijd aan)
     alwaysReasoning: true, // de redenering telt mee in max_tokens: kleine budgetten geven een leeg antwoord
     vision: false, // deze modellen lezen alleen tekst; ook voor modellen die /models nog niet kende
+    maxTools: 128, // harde limiet van de API: 400 "Provide between 1 and 128 function tools"
     models: [
       { id: 'oathbreaker-glm-5.3', label: 'Oathbreaker GLM-5.3', desc: 'GLM-5.3 Abliterated · 131k context · tekst · $3/$4 per 1M', vision: false },
       { id: 'oathbreaker-glm-5.3-flash', label: 'Oathbreaker Flash', desc: 'GLM-5.3 Flash · 131k context · tekst · $0,40/$1,20 per 1M', vision: false },

@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const store = require('./store');
 const providers = require('./providers');
 const { streamChat, quickChat } = require('./llm');
-const { buildTools, toApiTools, needsApproval } = require('./tools');
+const { buildTools, toApiTools, limitTools, needsApproval } = require('./tools');
 const { buildSystemPrompt } = require('./prompt');
 const { attachmentBlock } = require('./attachments');
 const i18n = require('./i18n');
@@ -439,15 +439,32 @@ class Agent {
       // Per stap opnieuw: wisselt de gebruiker tijdens een beurt van model of aanbieder,
       // dan hoort daar meteen de juiste sleutel bij.
       const apiKey = store.getApiKey();
+      // Sommige aanbieders hebben een harde limiet op het aantal tools per verzoek
+      // (Oathbreaker: 1–128). De connectors leveren er samen meer dan dat, dus knippen
+      // we af: de eigen tools altijd, de connectortools om de beurt.
+      const maxTools = providers.get(cfg.provider)?.maxTools || Infinity;
+      const voorApi = limitTools(tools, maxTools);
+      const apiTools = toApiTools(voorApi);
+      if (tools.length > apiTools.length && !session.toolLimitNote) {
+        session.toolLimitNote = true;
+        const kwijt = tools.filter((t) => !voorApi.includes(t));
+        const per = new Map();
+        for (const t of kwijt) per.set(t.connector || t.name, (per.get(t.connector || t.name) || 0) + 1);
+        this.note(session, `Dit model accepteert maximaal ${maxTools} tools per verzoek; ${kwijt.length} van de ${tools.length} tools zijn weggelaten (${[...per].map(([k, n]) => `${k}: ${n}`).join(', ')}). Zet een connector uit of kies een ander model als je die nodig hebt.`);
+      }
 
       this.emit(session.id, { type: 'assistant_start' });
       try {
+        const body = { messages: [{ role: 'system', content: system }, ...toApiMessages(session, cfg)] };
+        // Een lege lijst is óók ongeldig ("Provide between 1 and 128 function tools"):
+        // dan het veld gewoon weglaten.
+        if (apiTools.length) body.tools = apiTools;
         await streamChat({
           cfg,
           apiKey,
           signal,
           out,
-          body: { messages: [{ role: 'system', content: system }, ...toApiMessages(session, cfg)], tools: toApiTools(tools) },
+          body,
           onEvent: (ev) => this.emit(session.id, ev),
         });
       } catch (e) {
