@@ -964,6 +964,51 @@ function limitTools(tools, max = Infinity) {
   return [...eigen, ...mcp.filter((t) => gekozen.has(t))];
 }
 
+// Hoe diep een schema in elkaar zit; elk niveau telt (object, array, anyOf, …).
+// De Oathbreaker-API weigert zulke tools met 400 "Tool JSON is too complex": in de
+// praktijk gaat een rij objecten tot 7 goed en vanaf 8 niet meer.
+function schemaDepth(node) {
+  if (!node || typeof node !== 'object') return 0;
+  let kids;
+  if (Array.isArray(node)) kids = node;
+  else {
+    kids = [];
+    if (node.properties) kids.push(...Object.values(node.properties));
+    if (node.items) kids.push(node.items);
+    if (node.additionalProperties && typeof node.additionalProperties === 'object') kids.push(node.additionalProperties);
+    for (const k of ['anyOf', 'oneOf', 'allOf', 'prefixItems']) if (Array.isArray(node[k])) kids.push(...node[k]);
+    if (node.$defs) kids.push(...Object.values(node.$defs));
+    if (node.definitions) kids.push(...Object.values(node.definitions));
+  }
+  let diep = 0;
+  for (const k of kids) diep = Math.max(diep, schemaDepth(k) + 1);
+  return diep;
+}
+
+// Klaarzetten voor de API: dubbele namen eruit, tools met een te diep schema eruit
+// (strikte aanbieders zoals Oathbreaker), en hoogstens maxTools tools. De weggelaten
+// tools komen mee terug zodat de chat kan vertellen wat er mist.
+function prepareTools(tools, { maxTools = Infinity, maxDepth = Infinity } = {}) {
+  const dropped = [];
+  const gezien = new Set();
+  const bruikbaar = [];
+  for (const t of tools) {
+    if (gezien.has(t.name)) {
+      dropped.push({ tool: t, reason: 'dubbel' });
+      continue;
+    }
+    if (maxDepth !== Infinity && schemaDepth(t.parameters) > maxDepth) {
+      dropped.push({ tool: t, reason: 'complex' });
+      continue;
+    }
+    gezien.add(t.name);
+    bruikbaar.push(t);
+  }
+  const kept = limitTools(bruikbaar, maxTools);
+  for (const t of bruikbaar) if (!kept.includes(t)) dropped.push({ tool: t, reason: 'limiet' });
+  return { kept, dropped };
+}
+
 function needsApproval(tool, cfg, session, kind = tool.kind) {
   if (cfg.approval === 'auto') return false;
   if (kind === 'read' || kind === 'computer-read' || kind === 'browser-read') return false;
@@ -973,4 +1018,4 @@ function needsApproval(tool, cfg, session, kind = tool.kind) {
   return true;
 }
 
-module.exports = { buildTools, toApiTools, limitTools, needsApproval, resolvePath };
+module.exports = { buildTools, toApiTools, limitTools, prepareTools, schemaDepth, needsApproval, resolvePath };

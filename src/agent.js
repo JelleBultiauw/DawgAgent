@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const store = require('./store');
 const providers = require('./providers');
 const { streamChat, quickChat } = require('./llm');
-const { buildTools, toApiTools, limitTools, needsApproval } = require('./tools');
+const { buildTools, toApiTools, prepareTools, schemaDepth, needsApproval } = require('./tools');
 const { buildSystemPrompt } = require('./prompt');
 const { attachmentBlock } = require('./attachments');
 const i18n = require('./i18n');
@@ -439,36 +439,61 @@ class Agent {
       // Per stap opnieuw: wisselt de gebruiker tijdens een beurt van model of aanbieder,
       // dan hoort daar meteen de juiste sleutel bij.
       const apiKey = store.getApiKey();
-      // Sommige aanbieders hebben een harde limiet op het aantal tools per verzoek
-      // (Oathbreaker: 1–128). De connectors leveren er samen meer dan dat, dus knippen
-      // we af: de eigen tools altijd, de connectortools om de beurt.
-      const maxTools = providers.get(cfg.provider)?.maxTools || Infinity;
-      const voorApi = limitTools(tools, maxTools);
-      const apiTools = toApiTools(voorApi);
-      if (tools.length > apiTools.length && !session.toolLimitNote) {
+      // Sommige aanbieders zijn streng op de tool-lijst. Oathbreaker: hoogstens 128 tools
+      // ("Provide between 1 and 128 function tools") en geen al te diepe schema's
+      // ("Tool JSON is too complex"). De connectors leveren er samen meer dan dat, dus
+      // knippen we af: eigen tools altijd, daarna de connectortools om de beurt.
+      const limieten = providers.get(cfg.provider) || {};
+      const maxTools = limieten.maxTools || Infinity;
+      const maxDepth = limieten.maxToolDepth || Infinity;
+      const { kept: voorApi, dropped } = prepareTools(tools, { maxTools, maxDepth });
+      let apiTools = toApiTools(voorApi);
+      if (dropped.length && !session.toolLimitNote) {
         session.toolLimitNote = true;
-        const kwijt = tools.filter((t) => !voorApi.includes(t));
         const per = new Map();
-        for (const t of kwijt) per.set(t.connector || t.name, (per.get(t.connector || t.name) || 0) + 1);
-        this.note(session, `Dit model accepteert maximaal ${maxTools} tools per verzoek; ${kwijt.length} van de ${tools.length} tools zijn weggelaten (${[...per].map(([k, n]) => `${k}: ${n}`).join(', ')}). Zet een connector uit of kies een ander model als je die nodig hebt.`);
+        for (const d of dropped) {
+          const k = d.tool.connector || d.tool.name;
+          per.set(k, (per.get(k) || 0) + 1);
+        }
+        const complex = dropped.filter((d) => d.reason === 'complex').map((d) => d.tool.name);
+        this.note(
+          session,
+          `Dit model accepteert maximaal ${maxTools} tools per verzoek; ${dropped.length} van de ${tools.length} tools zijn weggelaten (${[...per].map(([k, n]) => `${k}: ${n}`).join(', ')}).` +
+            (complex.length ? ` Te complex schema, dus niet meegestuurd: ${complex.join(', ')}.` : '') +
+            ' Zet een connector uit of kies een ander model als je die nodig hebt.',
+        );
       }
 
       this.emit(session.id, { type: 'assistant_start' });
-      try {
-        const body = { messages: [{ role: 'system', content: system }, ...toApiMessages(session, cfg)] };
-        // Een lege lijst is óók ongeldig ("Provide between 1 and 128 function tools"):
-        // dan het veld gewoon weglaten.
-        if (apiTools.length) body.tools = apiTools;
-        await streamChat({
-          cfg,
-          apiKey,
-          signal,
-          out,
-          body,
-          onEvent: (ev) => this.emit(session.id, ev),
-        });
-      } catch (e) {
-        failed = e;
+      // Blijkt er toch nog een tool te zijn die de API weigert, dan gooit de lus hieronder
+      // de zwaarste tool weg en probeert hetzelfde verzoek opnieuw. Zo'n 400 kost geen
+      // tokens: de API keurt het verzoek af vóór het model iets doet.
+      for (let poging = 0; ; poging++) {
+        try {
+          const body = { messages: [{ role: 'system', content: system }, ...toApiMessages(session, cfg)] };
+          // Een lege lijst is óók ongeldig ("Provide between 1 and 128 function tools"):
+          // dan het veld gewoon weglaten.
+          if (apiTools.length) body.tools = apiTools;
+          await streamChat({
+            cfg,
+            apiKey,
+            signal,
+            out,
+            body,
+            onEvent: (ev) => this.emit(session.id, ev),
+          });
+          break;
+        } catch (e) {
+          const streng = /too complex|invalid tool description|must be unique/i.test(e.message || '');
+          if (!streng || poging >= 3 || apiTools.length < 2 || signal?.aborted) {
+            failed = e;
+            break;
+          }
+          const diepte = (t) => schemaDepth(t.function.parameters);
+          const zwaarste = apiTools.reduce((a, b) => (diepte(b) > diepte(a) ? b : a));
+          apiTools = apiTools.filter((t) => t !== zwaarste);
+          this.note(session, `De API weigerde tool \`${zwaarste.function.name}\` (${e.message}); ik probeer hetzelfde verzoek opnieuw zonder die tool.`, 'warn');
+        }
       }
 
       const msg = { role: 'assistant', content: out.content || '', _ts: Date.now() };
